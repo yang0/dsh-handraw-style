@@ -247,11 +247,31 @@ function mime(path) {
   return types[match[1]];
 }
 
+const imageCache = new Map();
+const maxCachedImages = 64;
+
 async function image(kind, path) {
   if (!/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png)$/.test(path)) throw fail(400, '素材路径无效。');
-  const type = mime(path);
-  const bytes = await readFile(new URL(path, Object.hasOwn(bundled, kind) ? root : gallery));
-  if (bytes.length > maxImage) throw fail(413, '图库参考图超过 8 MB。');
+  const scope = Object.hasOwn(bundled, kind) ? 'bundled' : 'gallery';
+  const cacheKey = `${scope}:${path}`;
+  let entry = imageCache.get(cacheKey);
+  if (entry) {
+    // Refresh insertion order for LRU eviction.
+    imageCache.delete(cacheKey);
+    imageCache.set(cacheKey, entry);
+  } else {
+    const type = mime(path);
+    entry = readFile(new URL(path, scope === 'bundled' ? root : gallery)).then(bytes => {
+      if (bytes.length > maxImage) throw fail(413, '图库参考图超过 8 MB。');
+      return { bytes, type };
+    }).catch(error => {
+      if (imageCache.get(cacheKey) === entry) imageCache.delete(cacheKey);
+      throw error;
+    });
+    imageCache.set(cacheKey, entry);
+    if (imageCache.size > maxCachedImages) imageCache.delete(imageCache.keys().next().value);
+  }
+  const { bytes, type } = await entry;
   return new Blob([bytes], { type });
 }
 
@@ -355,19 +375,24 @@ export async function generate(body, settings, list, signal) {
     throw fail(400, 'GIF 暂不支持上传图片或整套参考图，请先移除。');
   }
   const hasUpload = Boolean(refs.upload);
+  const resolvedRefs = await Promise.all(
+    Object.entries(roles)
+      // GIF 端点只接受文生图：素材画风通过编译后的文本描述传递，不上传素材图片。
+      .filter(([kind]) => !isGif && refs[kind])
+      .map(async ([kind, role]) => {
+        if (kind === 'upload' || kind === 'anchor') {
+          return { kind, role, blob: uploadImage(refs[kind]), detail: '' };
+        }
+        const catalogKind = kind === 'style2' ? 'style' : kind;
+        const asset = (await list(catalogKind)).find(row => row.id === refs[kind]);
+        if (!asset) throw fail(400, '选择的素材已不可用，请重新选择。');
+        const path = kind === 'pose' && body.depth ? asset.depth : asset.referenceImage || asset.image;
+        const blob = await image(catalogKind, path);
+        return { kind, role, blob, detail: [asset.name, asset.prompt].filter(Boolean).join('。') };
+      }),
+  );
   const files = [], instructions = [], identityRefs = [];
-  for (const [kind, role] of Object.entries(roles)) {
-    // GIF 端点只接受文生图：素材画风通过编译后的文本描述传递，不上传素材图片。
-    if (isGif || !refs[kind]) continue;
-    let blob, detail = '';
-    if (kind === 'upload' || kind === 'anchor') blob = uploadImage(refs[kind]);
-    else {
-      const asset = (await list(kind === 'style2' ? 'style' : kind)).find(row => row.id === refs[kind]);
-      if (!asset) throw fail(400, '选择的素材已不可用，请重新选择。');
-      const path = kind === 'pose' && body.depth ? asset.depth : asset.referenceImage || asset.image;
-      blob = await image(kind === 'style2' ? 'style' : kind, path);
-      detail = [asset.name, asset.prompt].filter(Boolean).join('。');
-    }
+  for (const { kind, role, blob, detail } of resolvedRefs) {
     files.push(blob);
     if (kind === 'upload') identityRefs.push(files.length);
     const label = kind === 'upload'

@@ -612,7 +612,7 @@ window.__ModuleLoader__.load({
           explicitStyle:Boolean(target.refs.style||target.refs.style2||project.visual.styleExplicit)};
         return {prompt:project.theme,design,refs,depth:target.depth,size:w>h?'1536x1024':w===h?'1024x1024':'1024x1536',quality:'medium'};
       }
-      async function generate(target,index,signal){
+      async function generate(target,index,signal,opts={}){
         if(target.locked||signal.aborted)return;
         const input={...promptInput(target,index),page:index+1,outputFormat:project.outputFormat||'png',
           ...(project.outputFormat==='gif'?{frameCount:project.frameCount||9,frameDurationMs:project.frameDurationMs||200}:{})};
@@ -631,24 +631,36 @@ window.__ModuleLoader__.load({
         // 先把成图记进模块快照，切走面板或重新挂载都不会丢这一页。
         rememberProject(next);
         setProject(next);
-        // 单张完成即可展示，同时避免旧快照的异步写入覆盖新结果。
+        // 单张完成即可展示，同时避免旧快照的异步写入覆盖新结果；批量任务里不阻塞并发工人继续拉取下一张。
         saveQueue=saveQueue.catch(()=>{}).then(()=>projectStore('put',next));
-        await saveQueue;
+        if(!opts.deferSave)await saveQueue;
       }
+      const maxBatchConcurrency=5;
       async function batch(targets,signal){
         const failures=[];
-        let cursor=0,completed=0;
-        const workers=Array.from({length:Math.min(4,targets.length)},async()=>{
-          while(!signal.aborted && cursor<targets.length){
+        let cursor=0,completed=0,succeeded=0;
+        const total=targets.length;
+        const concurrency=Math.min(maxBatchConcurrency,total);
+        const setProgress=done=>{
+          const label=total>1
+            ?'正在并发生成 '+total+' 页（最多 '+concurrency+' 张并发）· 已完成 '+done+'/'+total+' 页'
+            :'正在生成批量任务 · 已完成 '+done+'/'+total+' 页';
+          if(job.controller?.signal===signal)job.label=label;
+          setBusy(label);
+        };
+        if(total)setProgress(0);
+        const workers=Array.from({length:concurrency},async()=>{
+          while(!signal.aborted && cursor<total){
             const [i,x]=targets[cursor++];
-            try { await generate(x,i,signal); }
+            try { await generate(x,i,signal,{deferSave:total>1}); succeeded++; }
             catch(e){if(!signal.aborted)failures.push('第 '+(i+1)+' 页 '+e.message);}
             completed++;
-            if(!signal.aborted)setBusy('正在生成批量任务 · 已完成 '+completed+'/'+targets.length+' 页');
+            if(!signal.aborted)setProgress(completed);
           }
         });
         await Promise.all(workers);
-        await refreshProjects();
+        if(total>1)await saveQueue;
+        if(succeeded)await refreshProjects();
         if(failures.length)throw new Error(failures.join(' ｜ '));
       }
       function move(direction){

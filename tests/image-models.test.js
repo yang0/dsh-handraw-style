@@ -234,3 +234,63 @@ test('supports prefixed models in compilePrompt and generate (GIF and URL respon
     assert.equal(urlRes.headers.get('content-type'), 'image/png');
   } finally { globalThis.fetch = previous; }
 });
+
+test('supports concurrent batch generation with parallel cached reference loading and 5-way client concurrency', async () => {
+  const clientSource = await readFile(new URL('../client.js', import.meta.url), 'utf8');
+  assert.match(clientSource, /const maxBatchConcurrency\s*=\s*5\s*;/);
+  assert.match(clientSource, /Math\.min\(maxBatchConcurrency,\s*total\)/);
+  assert.match(clientSource, /deferSave\s*:\s*total\s*>\s*1/);
+
+  const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const pngBytes = Buffer.from(pngBase64, 'base64');
+  const uploadDataUrl = `data:image/png;base64,${pngBase64}`;
+  let listCalls = 0;
+  const list = async kind => {
+    listCalls++;
+    if (kind === 'style') {
+      return [
+        { id: 'FA-001', name: 'Playful Deadpan Doodle', prompt: 'loose ink', thumb: 'FA-001.webp', image: 'FA-001.webp' },
+        { id: 'FA-002', name: 'Conceptual Continuous-Line Editorial', prompt: 'minimal line', thumb: 'FA-002.webp', image: 'FA-002.webp' },
+      ];
+    }
+    return [];
+  };
+
+  const previous = globalThis.fetch;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const prompts = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url.href, 'http://127.0.0.1:3425/v1/images/edits');
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    inFlight--;
+    const sentPrompt = init.body.get('prompt');
+    prompts.push(sentPrompt);
+    assert.equal(init.body.getAll('image[]').length, 3);
+    return Response.json({ data: [{ b64_json: pngBytes.toString('base64') }] });
+  };
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, idx) => generate(
+        {
+          prompt: `page ${idx + 1}`,
+          refs: { style: 'FA-001', style2: 'FA-002', upload: uploadDataUrl },
+        },
+        { baseUrl: 'http://127.0.0.1:3425/v1', key: 'magpie', model: 'gptfree-pool/gpt-image-2.6' },
+        list,
+        new AbortController().signal,
+      )),
+    );
+    assert.equal(results.length, 5);
+    assert.equal(maxInFlight, 5);
+    assert.ok(listCalls >= 10);
+    for (const p of prompts) {
+      const idx1 = p.indexOf('参考图 1：只参考主体的线条');
+      const idx2 = p.indexOf('参考图 2：只参考背景的笔触');
+      const idx3 = p.indexOf('参考图 3：用户上传的参考图');
+      assert.ok(idx1 >= 0 && idx2 > idx1 && idx3 > idx2, 'reference instructions must stay in deterministic role order');
+    }
+  } finally { globalThis.fetch = previous; }
+});
