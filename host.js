@@ -39,7 +39,16 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const policyText = /防护限制|内容政策|违反了|裸露|色情|情色|性暗示|裸体|未成年|moderation|content[\s-]?policy|safety/i;
 
-/** 读出上游错误正文（OpenAI 风格的 {"error":{"message":…,"code":…}}），供界面直接展示。 */
+const normalizeErrorCode = value => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return /^[A-Za-z0-9._:-]{1,64}$/.test(trimmed) ? trimmed : '';
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+};
+
+/** 读出上游错误正文（OpenAI 风格的 {"error":{"message":…,"code":…}} 或扁平的 {"code":…,"message":…}），供界面直接展示。 */
 async function upstreamFailure(result) {
   const text = await result.text().catch(() => '');
   let message = '', code = '';
@@ -49,8 +58,9 @@ async function upstreamFailure(result) {
     if (typeof error === 'string') message = error;
     else if (error && typeof error === 'object') {
       if (typeof error.message === 'string') message = error.message;
-      if (typeof error.code === 'string') code = error.code;
+      code = normalizeErrorCode(error.code);
     }
+    if (!code) code = normalizeErrorCode(body?.code);
     if (!message && typeof body?.message === 'string') message = body.message;
     if (!message && typeof body?.detail === 'string') message = body.detail;
   } catch { message = /^\s*</.test(text) ? '' : text; }
@@ -315,7 +325,14 @@ function sniffImageMime(bytes) {
 }
 
 async function extractImageBytes(payloadOut, endpoint, signal) {
-  const item = payloadOut?.data?.[0];
+  const rawItem = payloadOut?.data?.[0] ?? payloadOut?.images?.[0];
+  let item = rawItem;
+  if (typeof rawItem === 'string') {
+    const trimmed = rawItem.trim();
+    item = trimmed
+      ? (/^(?:https?:|data:)/i.test(trimmed) ? { url: trimmed } : { b64_json: trimmed })
+      : null;
+  }
   if (typeof item?.b64_json === 'string' && item.b64_json.trim()) {
     const cleaned = item.b64_json.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
     if (!/^[A-Za-z0-9+/=]+$/.test(cleaned)) throw fail(502, '接口返回的 b64_json 图片格式无效。');
@@ -344,6 +361,10 @@ async function extractImageBytes(payloadOut, endpoint, signal) {
       });
     } catch (error) {
       if (signal?.aborted) throw error;
+      const causeText = String(error?.cause?.message || error?.message || '');
+      if (/redirect/i.test(causeText)) {
+        throw fail(502, '下载生成图片失败：图片链接发生重定向，已出于安全原因拒绝跟踪。');
+      }
       throw fail(502, '下载生成图片失败，请检查网络或图片链接。');
     }
     if (!imageResponse.ok) throw fail(502, `下载生成图片失败（HTTP ${imageResponse.status}）。`);
@@ -439,10 +460,19 @@ export async function generate(body, settings, list, signal) {
       const hint = /重试|修改提示/.test(failure.message) ? '' : ' 换一版描述或参考图后重试。';
       throw fail(422, `上游内容安全拦截（HTTP ${result.status}）${failure.message ? '：' + failure.message : '。'}${hint}`);
     }
-    const explanations = { 400: '检查模型、尺寸、图片格式或描述。', 401: '检查 API Key。', 403: '检查项目或组织的模型权限。', 404: '检查模型 ID 和接口地址。', 429: '检查配额或稍后重试。' };
+    const explanations = {
+      400: '检查模型、尺寸、图片格式或描述。',
+      401: '检查 API Key 是否有效。',
+      402: '账户余额或额度不足，请充值或更换可用 Key。',
+      403: '检查项目或组织的模型权限。',
+      404: '检查模型 ID 和 Base URL（例如是否漏写 /v1）。' + (files.length > 0 ? '若带了参考图，请确认上游支持 images/edits 接口。' : ''),
+      429: '触发限流或配额耗尽，请稍后重试。',
+    };
+    const hint = explanations[result.status] || (result.status >= 500 ? '上游服务暂时异常，请稍后重试。' : '请稍后重试。');
+    const codeTag = failure.code && !failure.message.includes(failure.code) ? `（错误码：${failure.code}）` : '';
     throw fail(502, failure.message
-      ? `生图接口返回 HTTP ${result.status}：${failure.message}`
-      : `生图接口返回 HTTP ${result.status}。${explanations[result.status] || '请稍后重试。'}`);
+      ? `生图接口返回 HTTP ${result.status}：${failure.message}${codeTag}（建议：${hint}）`
+      : `生图接口返回 HTTP ${result.status}${codeTag}。${hint}`);
   }
   const bytes = await extractImageBytes(await result.json(), endpoint, signal);
   const mimeType = sniffImageMime(bytes);
