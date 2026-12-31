@@ -1,0 +1,68 @@
+MIT License (Plugin Source Code Only)
+
+Copyright (c) 2026 yang0 (https://github.com/yang0/dsh-handraw-style)
+
+--- Scope / 适用范围说明 ---
+
+This repository does NOT grant a blanket MIT License over the entire bundle.
+The MIT License below applies ONLY to the plugin source code, configuration,
+tests, and original documentation authored in this repository (for example:
+host.js, client.js, import-gallery.js, output-directory.js,
+planning-selection.js, prompt.js, cordis.patch.yml, tests/, package.json,
+README.md, DEV.md, and NOTICE.md).
+
+The MIT License below explicitly EXCLUDES:
+
+1. `gallery/` (including `gallery/img/`, `gallery/thumbs/`, and
+   `gallery/data/` such as `pose.json` and `meta.json`):
+   Governed separately by `gallery/LICENSE` and `NOTICE.md`. As stated in
+   `gallery/LICENSE`, the images under `img/` and `thumbs/` and the raw data
+   under `data/` (`pose.json`, `meta.json`) originate from
+   `ai-pose-gallery-zh` (upstream site: https://ai-pose-gallery.pages.dev/,
+   original author: https://x.com/giaaibusi). Those assets are NOT covered by
+   MIT, remain copyrighted by their original author, and may NOT be used for
+   commercial purposes; they will be removed immediately upon rights-holder
+   objection. Scripts and build files inside `gallery/` remain subject to
+   `gallery/LICENSE`.
+
+2. `assets/` derived gallery previews, style/color/layout/tone metadata, and
+   other files derived from `yang0/handraw-style`:
+   Governed separately by `assets/handraw-LICENSE.txt` (`MIT License (with
+   Attribution Requirement)` — requiring credit to `yang0` and
+   https://github.com/yang0/handraw-style).
+
+3. Any other third-party datasets, images, or materials listed in `NOTICE.md`:
+   Remain subject to their respective upstream licenses and notices.
+
+中文说明：
+本仓库不对整个交付包授予统一的 MIT 协议。下方 MIT 协议仅适用于本仓库原创的
+插件源代码、配置、测试与说明文档（如 host.js、client.js、import-gallery.js、
+output-directory.js、planning-selection.js、prompt.js、cordis.patch.yml、
+tests/、package.json、README.md、DEV.md、NOTICE.md）。以下内容明确排除在
+本 MIT 协议之外：
+1. `gallery/` 目录及其中的 `img/`、`thumbs/`、`data/`（如 `pose.json`、
+   `meta.json`）等第三方图库与数据，适用 `gallery/LICENSE` 与 `NOTICE.md`；
+   其中图片与原始数据不适用 MIT、不得用于商业用途，如权利人提出异议将立即移除。
+2. `assets/` 中派生自 `yang0/handraw-style` 的预览图、风格/配色/版式等元数据，
+   适用 `assets/handraw-LICENSE.txt`（MIT 协议，含署名要求）。
+3. `NOTICE.md` 提及的其他第三方数据集、图片或素材，均适用其各自上游许可条款。
+
+--- MIT License Text (Plugin Source Code Only) ---
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
